@@ -1,0 +1,23 @@
+{
+  "name": "aws-lambda-event-pipeline",
+  "version": "1.0.0",
+  "description": "Event-driven order processing pipeline — AWS Lambda + SQS + DynamoDB",
+  "scripts": {
+    "build": "tsc",
+    "deploy": "sam build && sam deploy",
+    "local": "sam local start-api",
+    "test": "node --experimental-vm-modules node_modules/.bin/jest"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.600.0",
+    "@aws-sdk/lib-dynamodb": "^3.600.0"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.140",
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.2",
+    "typescript": "^5"
+  }
+}

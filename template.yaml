@@ -1,0 +1,102 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Event-driven order processing pipeline — Lambda + SQS + DynamoDB
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        ORDERS_TABLE: !Ref OrdersTable
+        ORDER_QUEUE_URL: !Ref OrderQueue
+        REGION: !Ref AWS::Region
+
+Resources:
+
+  # ── DynamoDB ────────────────────────────────────────────────────────────────
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: orders
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: orderId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: orderId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: status-createdAt-index
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # ── SQS ─────────────────────────────────────────────────────────────────────
+  OrderQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: order-events
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt OrderDLQ.Arn
+        maxReceiveCount: 3
+
+  OrderDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: order-events-dlq
+      MessageRetentionPeriod: 1209600  # 14 days
+
+  # ── Lambda: API Gateway ingest ───────────────────────────────────────────────
+  WebhookIngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: dist/
+      Handler: handlers/webhook-ingest.handler
+      Description: Receives inbound order events and enqueues to SQS
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt OrderQueue.QueueName
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /orders/ingest
+            Method: POST
+
+  # ── Lambda: SQS consumer ────────────────────────────────────────────────────
+  OrderProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: dist/
+      Handler: handlers/order-processor.handler
+      Description: Processes order events from SQS and writes to DynamoDB
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OrdersTable
+      Events:
+        SQSTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt OrderQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+Outputs:
+  IngestEndpoint:
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/orders/ingest"
+  OrderQueueUrl:
+    Value: !Ref OrderQueue
+  DLQUrl:
+    Value: !Ref OrderDLQ
